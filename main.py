@@ -17,7 +17,7 @@ from _codecs import charmap_decode, utf_16_le_decode, utf_16_le_encode
 # One shift brings the next letter beside each letter, so one byte can hold both
 # and a place modulo 23: 11 values for the letters, 23 * 11 = 253 in all.
 FEW = r'''
-BLOCK = 16376                                   # a multiple of 23
+BLOCK = 16376    # a multiple of 23
 
 
 def few(f, g, spare):
@@ -31,7 +31,7 @@ def few(f, g, spare):
     most = ones * 31
     fresh = ones << 5
     # A byte of y: 11 * place + 4 * next letter + letter. No run ends where the
-    # two letters are the same; 3 is free for long.py's mark.
+    # two letters are the same; 3 is free for the mark of LONG.
     places = bytes(range(0, 253, 11))
     stamp = from_bytes((places * (size // 23 + 1))[:size], "little")
     junk = places + bytes(range(5, 253, 11)) + bytes(range(10, 253, 11))
@@ -51,15 +51,15 @@ def few(f, g, spare):
     block = read(BLOCK)
     while block:
         after = read(BLOCK)
-        if len(block) == BLOCK and after[:1] > b"`":
-            w = block + after[:1]
-        else:
-            w = block.rstrip(b"\r\n")
+        w = block + after[:1]
+        block = after
+        if len(w) < size or w[-1] < 97:
+            w = w.rstrip(b"\r\n")
             if not w:
                 break
-            c = {0, 1, 2} - {w[-1] ^ base}
-            w = w.ljust(size, b"%c" % (c.pop() ^ base))
-            after = b""
+            other = base if w[-1] != base else base ^ 1
+            w = w.ljust(size, b"%c" % other)
+            block = b""
         x = from_bytes(w, "little") ^ bases
         if x & strange or spare in w:
             return False
@@ -92,13 +92,12 @@ def few(f, g, spare):
             end = now
             last = codes[-1:]
         at += BLOCK
-        block = after
     return True
 '''
 
 # The encoder for any letters: places modulo 8, so a run end fits one byte.
 MANY = r'''
-BLOCK = 16384
+BLOCK = 8192
 
 
 def many(f, g):
@@ -130,27 +129,25 @@ def many(f, g):
     block = read(BLOCK)
     while block:
         after = read(BLOCK)
-        if len(block) == BLOCK and after[:1] > b"`":
-            w = block + after[:1]
-            if w[0] == w[-1] and w == w[:1] * size:
-                at += BLOCK
-                block = after
-                continue
-        else:
-            w = block.rstrip(b"\r\n")
+        w = block + after[:1]
+        block = after
+        if len(w) < size or w[-1] < 97:
+            w = w.rstrip(b"\r\n")
             if not w:
                 break
-            w = w.ljust(size, bytes([w[-1] ^ 1]))
-            after = b""
+            w = w.ljust(size, b"%c" % (w[-1] ^ 1))
+            block = b""
+        elif w[0] == w[-1] and w == w[:1] * size:
+            at += BLOCK
+            continue
         x = from_bytes(w, "little")
         same = top - (x ^ x >> 8) & flag
         if not same and end == at - 1:
             alone[::2] = w[:BLOCK]
             write(alone)
             end += BLOCK
-            last = bytes([w[-2] << 3 & 255 | 7])
+            last = b"%c" % (w[-2] << 3 & 255 | 7)
             at += BLOCK
-            block = after
             continue
         y = bytearray((x ^ stamp | same - (same >> 5)).to_bytes(size, "little"))
         del y[BLOCK]
@@ -185,7 +182,6 @@ def many(f, g):
             end = now
             last = codes[-1:]
         at += BLOCK
-        block = after
 '''
 
 # Runs longer than the window: the encoders see only their length modulo it.
@@ -282,10 +278,11 @@ def encode(f, g):
             return
         f.seek(0)
     else:
-        free = {0, 1, 2, 3} - {c & 3 for c in some}
-        if free and len({c >> 2 for c in some}) == 1:
+        c = min(some) & 252 if some else 0
+        free = {c, c | 1, c | 2, c | 3} - some
+        if free and len(free) + len(some) == 4:
             exec(FEW, globals())
-            if few(f, g, min(some) & 252 | free.pop()):
+            if few(f, g, free.pop()):
                 return
             f.seek(0)
             g.seek(0)
